@@ -1,0 +1,78 @@
+name: Build Minecraft 1.21.1 Forge Mod
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract src.zip into project
+        run: |
+          if [ ! -f "src.zip" ]; then
+            echo "::error::src.zip not found in repository root!"
+            exit 1
+          fi
+
+          rm -rf _extract
+          mkdir -p _extract
+          unzip -o -q src.zip -d _extract
+
+          # Case 1: src.zip contains the full project with build.gradle
+          FOUND_GRADLE="$(find _extract -maxdepth 3 -name 'build.gradle' -printf '%h\n' | head -n 1)"
+          if [ -n "$FOUND_GRADLE" ]; then
+            echo "PROJECT_DIR=$FOUND_GRADLE" >> "$GITHUB_ENV"
+            echo "Using project directory inside src.zip: $FOUND_GRADLE"
+            exit 0
+          fi
+
+          # Case 2: src.zip contains only the src/ folder (or main/ directly)
+          rm -rf src
+          FOUND_MAIN="$(find _extract -maxdepth 4 -type d -name 'main' | head -n 1)"
+          if [ -z "$FOUND_MAIN" ]; then
+            echo "::error::Could not find 'main' folder or 'build.gradle' inside src.zip!"
+            find _extract -maxdepth 3
+            exit 1
+          fi
+
+          mkdir -p src
+          cp -r "$FOUND_MAIN" src/main
+          rm -rf _extract
+          echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          echo "Extracted src/main successfully."
+          ls -la src/main
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle 8.8
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Build mod JAR
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          gradle build --no-daemon --stacktrace
+          echo "=== Built JARs ==="
+          ls -lh build/libs/
+
+      - name: Upload compiled JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stormfront-disasters-1.21.1-forge-jar
+          path: |
+            ${{ env.PROJECT_DIR }}/build/libs/*.jar
+            !${{ env.PROJECT_DIR }}/build/libs/*-sources.jar
+          if-no-files-found: error
